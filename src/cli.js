@@ -2,23 +2,25 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { checkAll, listForks } from './check.js';
 import { checkWebhookUrl, discordMessages, sendToDiscord } from './discord.js';
-import { formatText, languages } from './format.js';
+import { formatPulls, formatText, languages } from './format.js';
 import { createClient, findToken } from './github.js';
+import { checkPull, listPulls, nextPulls } from './pulls.js';
 import { defaultStatePath, loadState, nextState, saveState } from './state.js';
 
 const HELP = `Usage: fork-lookout [options]
 
 Shows, for each of your GitHub forks, how far it is behind its upstream, new
 upstream releases since the last run, and active alternatives when the upstream
-is archived. It only reads from GitHub.
+is archived. Also shows replies to your open pull requests in repositories of
+others, and whether they were merged. It only reads from GitHub.
 
 Options:
   --user <login>   check someone else's public forks
-  --new            show only forks with news since the last run
+  --new            show only what has news since the last run
   --peek           do not remember this run
   --json           print JSON
-  --discord        also post new releases, and upstreams that were archived or
-                   disappeared, to the Discord webhook in DISCORD_WEBHOOK_URL
+  --discord        also post the news to the Discord webhook in
+                   DISCORD_WEBHOOK_URL (not for new commits alone)
   --lang <en|ja>   output language (default: from your system)
   --state <file>   where to remember the last run
                    (default: ~/.fork-lookout/state.json)
@@ -38,6 +40,18 @@ const OPTIONS = {
 };
 
 const systemLang = () => (Intl.DateTimeFormat().resolvedOptions().locale.startsWith('ja') ? 'ja' : 'en');
+
+/** Null when GitHub does not answer: the forks are still worth reporting. */
+async function findPulls(client, login, before) {
+  try {
+    const { pulls, warnings } = await listPulls(client, login);
+    for (const w of warnings) console.error(`fork-lookout: warning: ${w}`);
+    return pulls.map((p) => checkPull(p, before));
+  } catch (err) {
+    console.error(`fork-lookout: warning: could not check pull requests: ${err.message}`);
+    return null;
+  }
+}
 
 /** Exit codes: 0 fine, 1 failed, 2 wrong usage. */
 export async function main(argv) {
@@ -68,18 +82,30 @@ export async function main(argv) {
     const client = createClient({ token: await findToken() });
     const { forks, warnings } = await listForks(client, opts.user);
     for (const w of warnings) console.error(`fork-lookout: warning: ${w}`);
-    const results = await checkAll(client, forks, seen);
+    const results = await checkAll(client, forks, seen.forks);
+    const who = opts.user?.toLowerCase() ?? '@me';
+    const checkedAt = new Date().toISOString();
+    const pulls = await findPulls(client, opts.user, seen.pulls[who]);
+    const wanted = (r) => !opts.new || r.news.length > 0;
     if (opts.json) {
-      console.log(JSON.stringify(opts.new ? results.filter((r) => r.news.length) : results, null, 2));
+      console.log(JSON.stringify({ forks: results.filter(wanted), pulls: (pulls ?? []).filter(wanted) }, null, 2));
     } else {
-      console.log(formatText(results, { lang, onlyNew: opts.new }));
+      const pullText = formatPulls(pulls ?? [], { lang, onlyNew: opts.new });
+      // "Nothing new" would be wrong right above news about a pull request.
+      const quiet = pullText && !results.some(wanted);
+      console.log([quiet ? '' : formatText(results, { lang, onlyNew: opts.new }), pullText].filter(Boolean).join('\n\n'));
     }
     // Before saving: if Discord is down, the next run reports the same news again.
     if (webhook) {
-      const firstRun = Object.keys(seen).length === 0 && results.length > 0;
-      await sendToDiscord(webhook, discordMessages(results, { lang, firstRun }));
+      const firstRun = Object.keys(seen.forks).length === 0 && results.length > 0;
+      await sendToDiscord(webhook, discordMessages(results, { lang, firstRun, pulls: pulls ?? [], firstPulls: !seen.pulls[who] }));
     }
-    if (!opts.peek) await saveState(statePath, nextState(seen, results));
+    if (!opts.peek) {
+      await saveState(statePath, {
+        forks: nextState(seen.forks, results),
+        pulls: pulls ? { ...seen.pulls, [who]: nextPulls(pulls, checkedAt) } : seen.pulls,
+      });
+    }
     return 0;
   } catch (err) {
     console.error(`fork-lookout: ${err.message}`);

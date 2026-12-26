@@ -20,6 +20,16 @@ export const TEXT = {
     newRelease: 'new release',
     latest: 'latest release',
     pre: ' (pre-release)',
+    pulls: 'Your pull requests to others:',
+    open: 'open',
+    merged: 'merged',
+    closed: 'closed without merging',
+    reopened: 'reopened',
+    comment: (a) => `new comment by ${a}`,
+    approved: (a) => `approved by ${a}`,
+    changes: (a) => `changes requested by ${a}`,
+    earlier: (n) => `and ${n} earlier`,
+    watchingPulls: (n) => `Now watching ${plural(n, 'open pull request')} of yours. You will hear about replies, and when one is merged or closed.`,
     watching: (n) => `Now watching the upstreams of ${plural(n, 'fork')}. You will hear about new releases, and about upstreams that are archived or disappear.`,
   },
   ja: {
@@ -41,6 +51,16 @@ export const TEXT = {
     newRelease: '新しいリリース',
     latest: '最新リリース',
     pre: '（プレリリース）',
+    pulls: '他の人のリポジトリに出した PR:',
+    open: '受付中',
+    merged: 'マージされました',
+    closed: 'マージされずに閉じられました',
+    reopened: '再開されました',
+    comment: (a) => `${a} さんから新しいコメント`,
+    approved: (a) => `${a} さんが承認`,
+    changes: (a) => `${a} さんが修正を依頼`,
+    earlier: (n) => `ほか ${n} 件`,
+    watchingPulls: (n) => `受付中の PR ${n} 件の見張りを始めました。返事、マージ、クローズをお知らせします。`,
     watching: (n) => `${n} 件のフォークの見張りを始めました。フォーク元の新しいリリース、アーカイブ、削除をお知らせします。`,
   },
 };
@@ -58,6 +78,27 @@ export function formatText(results, { lang = 'en', onlyNew = false } = {}) {
   const shown = onlyNew ? results.filter((r) => r.news.length) : results;
   if (!shown.length) return t.quiet;
   return shown.map((r) => formatFork(r, t)).join('\n\n');
+}
+
+const MAX_REPLIES = 5;
+/** The latest replies, and how many older ones were left out. */
+export const latestReplies = (r) => ({ shown: r.replies.slice(-MAX_REPLIES), hidden: Math.max(0, r.replies.length - MAX_REPLIES) });
+export const pullStatus = (r, t) => t[r.news.includes('reopened') ? 'reopened' : r.state];
+
+/** Open pull requests, and closed ones only while that is news. Empty when there are none. */
+export function formatPulls(results, { lang = 'en', onlyNew = false } = {}) {
+  const t = TEXT[lang];
+  const shown = results.filter((r) => r.news.length || (!onlyNew && r.state === 'open'));
+  if (!shown.length) return '';
+  return [t.pulls, ...shown.map((r) => {
+    const { shown: replies, hidden } = latestReplies(r);
+    return [
+      `${r.news.length ? '* ' : '  '}${r.pull} ${r.title}`,
+      `    ${pullStatus(r, t)} ${r.url}`,
+      ...replies.map((a) => `    ${t[a.kind](a.author)}: ${a.url}`),
+      ...(hidden ? [`    ${t.earlier(hidden)}`] : []),
+    ].join('\n');
+  })].join('\n\n');
 }
 
 function formatFork(r, t) {
