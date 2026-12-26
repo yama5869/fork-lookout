@@ -24,12 +24,13 @@ runs:
         node-version: 24
         package-manager-cache: false
     # The cache remembers what was already reported. A cache cannot be changed,
-    # so each run saves a new one and restores the latest.
+    # so each run saves a new one and restores the latest. Each job has its own,
+    # so that two jobs posting to different channels do not hide news from each other.
     - uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/fork-lookout
-        key: fork-lookout-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: fork-lookout-${{ inputs.user }}-
+        key: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-
     - shell: bash
       env:
         DISCORD_WEBHOOK_URL: ${{ inputs.discord-webhook-url }}
@@ -41,4 +42,4 @@ runs:
     - uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/fork-lookout
-        key: fork-lookout-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}
