@@ -9,12 +9,12 @@ export async function loadState(path) {
   try {
     text = await readFile(path, 'utf8');
   } catch (err) {
-    if (err.code === 'ENOENT') return { forks: {}, pulls: {} };
+    if (err.code === 'ENOENT') return { forks: {}, pulls: {}, repos: {} };
     throw err;
   }
   try {
-    const { version, forks, pulls = {} } = JSON.parse(text);
-    if (version === 1 && forks && typeof forks === 'object') return { forks, pulls };
+    const { version, forks, pulls = {}, repos = {} } = JSON.parse(text);
+    if (version === 1 && forks && typeof forks === 'object') return { forks, pulls, repos };
   } catch {
     // Reported below; never overwrite a file we do not understand.
   }
@@ -44,9 +44,9 @@ export function nextState(seen, results) {
   return forks;
 }
 
-export async function saveState(path, { forks, pulls }) {
+export async function saveState(path, { forks, pulls, repos }) {
   await mkdir(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
-  await writeFile(temp, `${JSON.stringify({ version: 1, forks, pulls }, null, 2)}\n`);
+  await writeFile(temp, `${JSON.stringify({ version: 1, forks, pulls, repos }, null, 2)}\n`);
   await rename(temp, path);
 }

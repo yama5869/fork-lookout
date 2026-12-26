@@ -20,6 +20,10 @@ export const TEXT = {
     newRelease: 'new release',
     latest: 'latest release',
     pre: ' (pre-release)',
+    repos: 'Repositories you watch:',
+    noRepo: 'gone, or this token cannot see it',
+    repoArchived: 'archived (no longer developed)',
+    noRelease: 'no releases',
     pulls: 'Your pull requests to others:',
     open: 'open',
     merged: 'merged',
@@ -30,6 +34,7 @@ export const TEXT = {
     changes: (a) => `changes requested by ${a}`,
     earlier: (n) => `and ${n} earlier`,
     watchingPulls: (n) => `Now watching ${plural(n, 'open pull request')} of yours. You will hear about replies, and when one is merged or closed.`,
+    watchingRepos: (names) => `Now also watching ${names}. You will hear about new releases, and when it is archived or disappears.`,
     watching: (n) => `Now watching the upstreams of ${plural(n, 'fork')}. You will hear about new releases, and about upstreams that are archived or disappear.`,
   },
   ja: {
@@ -51,6 +56,10 @@ export const TEXT = {
     newRelease: '新しいリリース',
     latest: '最新リリース',
     pre: '（プレリリース）',
+    repos: '見張っているリポジトリ:',
+    noRepo: '消えたか、このトークンでは見えません',
+    repoArchived: 'アーカイブ済みです（開発終了）',
+    noRelease: 'リリースはありません',
     pulls: '他の人のリポジトリに出した PR:',
     open: '受付中',
     merged: 'マージされました',
@@ -61,6 +70,7 @@ export const TEXT = {
     changes: (a) => `${a} さんが修正を依頼`,
     earlier: (n) => `ほか ${n} 件`,
     watchingPulls: (n) => `受付中の PR ${n} 件の見張りを始めました。返事、マージ、クローズをお知らせします。`,
+    watchingRepos: (names) => `${names} の見張りを始めました。新しいリリース、アーカイブ、削除をお知らせします。`,
     watching: (n) => `${n} 件のフォークの見張りを始めました。フォーク元の新しいリリース、アーカイブ、削除をお知らせします。`,
   },
 };
@@ -106,14 +116,32 @@ function formatFork(r, t) {
   if (!r.upstream) return `${mark}${r.fork}\n    ${t.unavailable}`;
   const lines = [`${mark}${r.fork} <- ${r.upstream}`];
   lines.push(`    ${statusText(r, t)}`);
-  const release = (label, x) => `    ${label}: ${x.tag}${x.prerelease ? t.pre : ''} ${x.publishedAt.slice(0, 10)} ${x.url}`;
-  if (r.newReleases.length) lines.push(...r.newReleases.map((x) => release(t.newRelease, x)));
-  else if (r.latestRelease) lines.push(release(t.latest, r.latestRelease));
-  if (r.archived) {
-    lines.push(`    ${t.archived}`);
-    if (r.successorsError) lines.push(`    ${t.successorsError(r)}`);
-    else if (!r.successors.length) lines.push(`    ${t.noSuccessors}`);
-    else lines.push(`    ${t.successors}`, ...r.successors.map((s) => `      ${t.successor(s)}`));
-  }
+  lines.push(...releaseLines(r, t), ...archivedLines(r, t, t.archived));
   return lines.join('\n');
+}
+
+function releaseLines(r, t) {
+  const line = (label, x) => `    ${label}: ${x.tag}${x.prerelease ? t.pre : ''} ${x.publishedAt.slice(0, 10)} ${x.url}`;
+  if (r.newReleases.length) return r.newReleases.map((x) => line(t.newRelease, x));
+  return r.latestRelease ? [line(t.latest, r.latestRelease)] : [];
+}
+
+function archivedLines(r, t, label) {
+  if (!r.archived) return [];
+  if (r.successorsError) return [`    ${label}`, `    ${t.successorsError(r)}`];
+  if (!r.successors.length) return [`    ${label}`, `    ${t.noSuccessors}`];
+  return [`    ${label}`, `    ${t.successors}`, ...r.successors.map((s) => `      ${t.successor(s)}`)];
+}
+
+/** Repositories named with --watch. Empty when there are none to show. */
+export function formatRepos(results, { lang = 'en', onlyNew = false } = {}) {
+  const t = TEXT[lang];
+  const shown = onlyNew ? results.filter((r) => r.news.length) : results;
+  if (!shown.length) return '';
+  return [t.repos, ...shown.map((r) => {
+    const title = `${r.news.length ? '* ' : '  '}${r.repo}`;
+    if (!r.available) return `${title}\n    ${t.noRepo}`;
+    const releases = releaseLines(r, t);
+    return [title, ...(releases.length ? releases : [`    ${t.noRelease}`]), ...archivedLines(r, t, t.repoArchived)].join('\n');
+  })].join('\n\n');
 }

@@ -44,11 +44,11 @@ before(async () => {
     if (req.url === '/graphql') {
       const { variables } = JSON.parse(body);
       if (variables.q) return send(200, github.pulls ? { data: { search: { nodes: github.pulls } } } : { errors: [{ message: 'search is down' }] });
-      if (variables.login === 'nobody') return send(200, { data: { owner: null }, errors: [{ message: 'No such user' }] });
+      if (variables.login === 'nobody') return send(200, { data: { owner: null } });
       const i = Number(variables.after ?? 0);
       return send(200, {
         errors: github.errors,
-        data: { owner: { repositories: {
+        data: { owner: { __typename: github.type ?? 'User', repositories: {
           nodes: github.pages[i],
           pageInfo: { hasNextPage: i + 1 < github.pages.length, endCursor: String(i + 1) },
         } } },
@@ -214,7 +214,17 @@ test('GitHub errors exit with 1 and do not write state', async () => {
   assert.doesNotMatch(r.stderr, /test-token/);
   await assert.rejects(readFile(state));
   github.fail = undefined;
-  assert.match((await run('--user', 'nobody')).stderr, /No such user/);
+  assert.match((await run('--user', 'nobody')).stderr, /no GitHub user or organization named nobody/);
+});
+
+test('an organization has forks, but no pull requests', async () => {
+  github.type = 'Organization';
+  github.pages = [[fork('one')]];
+  github.pulls = null;
+  const r = await run('--user', 'some-org');
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /me\/one <- up\/one/);
+  assert.equal(r.stderr, '');
 });
 
 test('an unreadable state file is left alone', async () => {
