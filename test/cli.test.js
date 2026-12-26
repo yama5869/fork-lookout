@@ -43,6 +43,7 @@ before(async () => {
     if (github.fail) return send(...github.fail);
     if (req.url === '/graphql') {
       const { variables } = JSON.parse(body);
+      if (variables.q) return send(200, github.pulls ? { data: { search: { nodes: github.pulls } } } : { errors: [{ message: 'search is down' }] });
       if (variables.login === 'nobody') return send(200, { data: { owner: null }, errors: [{ message: 'No such user' }] });
       const i = Number(variables.after ?? 0);
       return send(200, {
@@ -65,7 +66,7 @@ after(() => server.close());
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'fork lookout 日本語 '));
   state = join(dir, 'sub', 'state.json');
-  github = { pages: [[]], rest: {} };
+  github = { pages: [[]], rest: {}, pulls: [] };
   requests = [];
   posted = [];
   discordStatus = 204;
@@ -79,7 +80,7 @@ function run(...args) {
     }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stdout, stderr }));
   });
 }
-const json = async (...args) => JSON.parse((await run('--json', ...args)).stdout);
+const json = async (...args) => JSON.parse((await run('--json', ...args)).stdout).forks;
 const compared = (status, behind_by, ahead_by) => [200, { status, behind_by, ahead_by }];
 
 test('no forks', async () => {
@@ -249,4 +250,81 @@ test('--discord says hello once, then posts news, and retries news it could not 
   assert.match(posted.at(-1).embeds[0].description, /v1/);
   await run('--discord');
   assert.equal(posted.length, 3, 'delivered news is not repeated');
+});
+
+const reply = (login, at, extra = {}) => ({ url: `https://example.test/${login}/${at}`, createdAt: at, author: { login }, ...extra });
+const review = (login, at, state) => ({ ...reply(login, at), submittedAt: at, state });
+const pull = (number, { state = 'OPEN', closedAt = null, comments = [], reviews = [], isPrivate = false } = {}) => ({
+  number, title: `Change ${number}`, url: `https://example.test/pull/${number}`, state, closedAt, author: { login: 'me' },
+  repository: { nameWithOwner: 'up/one', isPrivate }, comments: { nodes: comments }, reviews: { nodes: reviews },
+});
+const soon = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+test('replies to pull requests are news once, own comments never', async () => {
+  const old = reply('boss', '2026-01-01T00:00:00Z');
+  github.pulls = [pull(1, { comments: [old] }), pull(2, { state: 'CLOSED', closedAt: '2026-01-01T00:00:00Z' })];
+  const first = await run('--discord');
+  assert.match(first.stdout, /Your pull requests to others:\n\n {2}up\/one#1 Change 1\n {4}open/);
+  assert.doesNotMatch(first.stdout, /#2|new comment/);
+  assert.match(posted[0].embeds[0].description, /watching 1 open pull request of yours/);
+
+  github.pulls[0] = pull(1, { comments: [old, reply('me', '2026-01-02T00:00:00Z')] });
+  assert.equal((await run('--new', '--peek')).stdout.trim(), 'No forks found.');
+  github.pulls[0] = pull(1, {
+    comments: [old, reply('me', '2026-01-02T00:00:00Z'), reply('some_one', '2026-01-03T00:00:00Z')],
+    reviews: [review('boss', '2026-01-04T00:00:00Z', 'CHANGES_REQUESTED'), { ...review('me', null, 'PENDING') }],
+  });
+  const second = await run('--new', '--discord');
+  assert.match(second.stdout, /^Your pull[\s\S]*\* up\/one#1[\s\S]*new comment by some_one[\s\S]*changes requested by boss/);
+  assert.equal(posted.length, 2);
+  assert.match(posted[1].embeds[0].description, /^\[new comment by some\\_one\]\(\S+\)\n\[changes requested by boss\]\(\S+\)$/);
+  await run('--discord');
+  assert.equal(posted.length, 2, 'not repeated');
+});
+
+test('merged, closed and reopened pull requests are news; private ones stay out of Discord', async () => {
+  github.pulls = [pull(1), pull(2), pull(3, { state: 'CLOSED', closedAt: '2026-01-01T00:00:00Z' }), pull(4, { isPrivate: true })];
+  await run();
+  github.pulls = [
+    pull(1, { state: 'MERGED', closedAt: soon(1) }), pull(2, { state: 'CLOSED', closedAt: soon(1) }), pull(3),
+    pull(4, { state: 'MERGED', closedAt: soon(1), isPrivate: true }),
+  ];
+  const r = await run('--discord');
+  assert.match(r.stdout, /#4/);
+  assert.deepEqual(posted[0].embeds.map((e) => e.description), ['**merged**', '**closed without merging**', '**reopened**']);
+});
+
+test('a pull request opened after the last run is compared with the time of that run', async () => {
+  await run();
+  github.pulls = [
+    pull(1, { state: 'MERGED', closedAt: soon(1), comments: [reply('boss', soon(1))] }),
+    pull(2, { comments: [reply('boss', '2026-01-01T00:00:00Z')] }),
+  ];
+  const { pulls } = JSON.parse((await run('--json')).stdout);
+  assert.deepEqual(pulls.map((p) => p.news), [['merged', 'reply'], []]);
+});
+
+test('when pull requests cannot be read, forks still work and no reply is lost', async () => {
+  github.pulls = [pull(1)];
+  await run();
+  github.pages = [[fork('one')]];
+  github.pulls = null;
+  const r = await run();
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /me\/one/);
+  assert.match(r.stderr, /could not check pull requests: search is down/);
+  github.pulls = [pull(1, { comments: [reply('boss', '2026-01-01T00:00:00Z')] })];
+  assert.match((await run()).stdout, /new comment by boss/);
+});
+
+test('a state file from before pull requests were watched still works', async () => {
+  github.pages = [[fork('one')]];
+  await run();
+  const saved = JSON.parse(await readFile(state, 'utf8'));
+  delete saved.pulls;
+  await writeFile(state, JSON.stringify(saved));
+  github.pulls = [pull(1, { comments: [reply('boss', '2026-01-01T00:00:00Z')] })];
+  const r = await run('--discord');
+  assert.doesNotMatch(r.stdout, /new comment/);
+  assert.deepEqual(posted[0].embeds.map((e) => e.description), ['Now watching 1 open pull request of yours. You will hear about replies, and when one is merged or closed.']);
 });

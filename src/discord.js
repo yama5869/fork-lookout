@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TEXT, statusText } from './format.js';
+import { TEXT, latestReplies, pullStatus, statusText } from './format.js';
 
 // Discord refuses messages above these sizes.
 const MAX_EMBEDS = 10;
@@ -55,15 +55,34 @@ function embed(r, t) {
   };
 }
 
-export function discordMessages(results, { lang = 'en', firstRun = false } = {}) {
+const PULL_COLORS = { merged: 0x8250df, closed: 0xcf222e, open: 0x0969da };
+
+function pullEmbed(r, t) {
+  const { shown, hidden } = latestReplies(r);
+  const lines = shown.map((a) => `[${plain(t[a.kind](a.author))}](${a.url})`);
+  if (hidden) lines.push(t.earlier(hidden));
+  if (r.news.some((n) => n !== 'reply')) lines.unshift(`**${pullStatus(r, t)}**`);
+  return { title: cut(`${r.pull} ${r.title}`, MAX_TITLE), url: r.url, description: lines.join('\n'), color: PULL_COLORS[r.state] };
+}
+
+/** `firstRun` and `firstPulls`: nothing was watched before, so say hello instead. */
+export function discordMessages(forks, { lang = 'en', firstRun = false, pulls = [], firstPulls = false } = {}) {
   const t = TEXT[lang];
-  if (firstRun) {
-    // Otherwise a working setup stays silent, and looks broken, until there is news.
-    return [{ embeds: [{ title: 'fork-lookout', description: t.watching(results.filter((r) => !r.private).length), color: 0x2da44e }] }];
-  }
+  const visible = pulls.filter((r) => !r.private);
+  const open = visible.filter((r) => r.state === 'open').length;
+  // Otherwise a working setup stays silent, and looks broken, until there is news.
+  const hello = [
+    ...(firstRun ? [t.watching(forks.filter((r) => !r.private).length)] : []),
+    ...(firstPulls && open ? [t.watchingPulls(open)] : []),
+  ];
+  const embeds = [
+    ...(hello.length ? [{ title: 'fork-lookout', description: hello.join('\n'), color: 0x2da44e }] : []),
+    ...(firstRun ? [] : forks.filter(worthPosting).map((r) => embed(r, t))),
+    ...visible.filter((r) => r.news.length).map((r) => pullEmbed(r, t)),
+  ];
   const messages = [];
   let size = Infinity;
-  for (const e of results.filter(worthPosting).map((r) => embed(r, t))) {
+  for (const e of embeds) {
     const length = e.title.length + e.description.length;
     if (size + length > MAX_MESSAGE || messages.at(-1).embeds.length === MAX_EMBEDS) {
       messages.push({ embeds: [] });

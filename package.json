@@ -1,6 +1,6 @@
 {
   "name": "fork-lookout",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tells you when the upstream of your GitHub forks ships a release, moves ahead, or is abandoned, and who is carrying it on.",
   "type": "module",
   "bin": { "fork-lookout": "bin/fork-lookout.js" },

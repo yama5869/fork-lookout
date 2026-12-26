@@ -3,7 +3,8 @@
 [日本語](README.ja.md)
 
 Tells you when the upstream of your GitHub forks ships a release, moves ahead,
-or is abandoned, and which other forks are still being worked on.
+or is abandoned, and which other forks are still being worked on. Also tells you
+when someone replies to a pull request you sent to others, or merges it.
 
 ```
   yama5869/uYouPlus <- qnblackcat/uYouPlus
@@ -14,9 +15,10 @@ or is abandoned, and which other forks are still being worked on.
       arichornlover/uYouEnhanced (3483 stars, last push 2026-12-24)
       ...
 
-  yama5869/YTMusicUltimate <- dayanch96/YTMusicUltimate
-    2 commits behind
-    latest release: v2.4.1 2026-03-19 https://github.com/dayanch96/YTMusicUltimate/releases/tag/v2.4.1
+Your pull requests to others:
+
+* someone/project#12 Fix a typo
+    merged https://github.com/someone/project/pull/12
 ```
 
 It only reads from GitHub: it never syncs, merges or deletes anything.
@@ -33,21 +35,22 @@ cd fork-lookout
 node bin/fork-lookout.js
 ```
 
-The first run remembers where things stand. After that, forks with news are
-marked with `*`, and `--new` shows only those.
+The first run remembers where things stand. After that, forks and pull
+requests with news are marked with `*`, and `--new` shows only those.
 
 | Option | |
 |---|---|
-| `--new` | only forks with news since the last run |
+| `--new` | only what has news since the last run |
 | `--peek` | do not remember this run |
-| `--user <login>` | check someone else's public forks |
-| `--json` | print JSON |
+| `--user <login>` | check someone else's public forks and pull requests |
+| `--json` | print JSON, with `forks` and `pulls` |
 | `--discord` | also post to the Discord webhook in `DISCORD_WEBHOOK_URL` |
 | `--lang <en\|ja>` | output language |
 | `--state <file>` | where to remember the last run (default `~/.fork-lookout/state.json`) |
 
-News means a new release, more commits behind than last time, or an upstream
-that was archived or disappeared.
+News means a new release, more commits behind than last time, an upstream
+that was archived or disappeared, a reply or review from someone else on one of
+your pull requests, or one that was merged, closed or reopened.
 
 ## Get the news in Discord
 
@@ -71,17 +74,19 @@ jobs:
   lookout:
     runs-on: ubuntu-latest
     steps:
-      - uses: yama5869/fork-lookout@v0.2.0
+      - uses: yama5869/fork-lookout@v0.3.0
         with:
           discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
 ```
 
 4. Start it once from the Actions tab. The channel gets a message saying how many
-   forks are being watched.
+   forks and open pull requests are being watched.
 
-It posts new releases, and upstreams that were archived or disappeared. New
-commits alone are not posted, because a busy upstream has some every day.
-Private forks are never posted.
+It posts all the news except new commits alone, because a busy upstream has some
+every day. Private repositories are never posted. Replies are linked, not quoted.
+
+Replies arrive with the next run, so up to a day late. For replies within
+minutes, use GitHub's own notifications.
 
 Other inputs: `user` (default: the owner of the repository), `lang` (`en` or
 `ja`) and `github-token`.
@@ -97,6 +102,8 @@ have had no activity for 60 days.
 - "Still active forks" are candidates, not recommendations. They have at least
   one star and were pushed to after the upstream was archived. Look at the code
   before you trust one.
+- Of your pull requests, the 50 most recently updated ones in repositories you do
+  not own are looked at, with the last 20 comments and 20 reviews of each.
 - At most the 10 most recently created releases of each upstream are looked at.
 
 ## Similar tools
