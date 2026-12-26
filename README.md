@@ -42,11 +42,54 @@ marked with `*`, and `--new` shows only those.
 | `--peek` | do not remember this run |
 | `--user <login>` | check someone else's public forks |
 | `--json` | print JSON |
+| `--discord` | also post to the Discord webhook in `DISCORD_WEBHOOK_URL` |
 | `--lang <en\|ja>` | output language |
 | `--state <file>` | where to remember the last run (default `~/.fork-lookout/state.json`) |
 
 News means a new release, more commits behind than last time, or an upstream
 that was archived or disappeared.
+
+## Get the news in Discord
+
+No server needed: GitHub Actions runs it for you every day.
+
+1. In Discord, open the channel's settings, then Integrations, Webhooks, and
+   copy the URL of a new webhook. Anyone who has this URL can post to the channel.
+2. In a GitHub repository of yours, open Settings, Secrets and variables,
+   Actions, and save the URL as a secret named `DISCORD_WEBHOOK_URL`.
+3. Add `.github/workflows/fork-lookout.yml` to that repository:
+
+```yaml
+name: fork-lookout
+on:
+  schedule:
+    - cron: '23 0 * * *' # every day at 00:23 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lookout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: yama5869/fork-lookout@v0.2.0
+        with:
+          discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+```
+
+4. Start it once from the Actions tab. The channel gets a message saying how many
+   forks are being watched.
+
+It posts new releases, and upstreams that were archived or disappeared. New
+commits alone are not posted, because a busy upstream has some every day.
+Private forks are never posted.
+
+Other inputs: `user` (default: the owner of the repository), `lang` (`en` or
+`ja`) and `github-token`.
+
+What was already posted is kept in the Actions cache, which GitHub deletes after
+7 days without a run. The next run then starts over, and news from the gap is
+not posted. GitHub also stops scheduled workflows in public repositories that
+have had no activity for 60 days.
 
 ## Good to know
 

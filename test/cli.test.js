@@ -13,7 +13,7 @@ const release = (tagName, publishedAt, extra = {}) => ({
   tagName, publishedAt, isPrerelease: false, isDraft: false, url: `https://example.test/${tagName}`, ...extra,
 });
 
-let server, url, dir, state, github, requests;
+let server, url, dir, state, github, requests, posted, discordStatus;
 
 function fork(name, { head = 'a', base = 'a', releases = [], ...parent } = {}) {
   return {
@@ -35,6 +35,11 @@ before(async () => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(typeof value === 'string' ? value : JSON.stringify(value));
     };
+    if (req.url.startsWith('/api/webhooks/')) {
+      posted.push(JSON.parse(body));
+      res.writeHead(discordStatus).end();
+      return;
+    }
     if (github.fail) return send(...github.fail);
     if (req.url === '/graphql') {
       const { variables } = JSON.parse(body);
@@ -62,13 +67,15 @@ beforeEach(async () => {
   state = join(dir, 'sub', 'state.json');
   github = { pages: [[]], rest: {} };
   requests = [];
+  posted = [];
+  discordStatus = 204;
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 function run(...args) {
   return new Promise((done) => {
     execFile(process.execPath, [BIN, '--lang', 'en', '--state', state, ...args], {
-      env: { ...process.env, GH_TOKEN: 'test-token', GITHUB_API_URL: url, GITHUB_GRAPHQL_URL: `${url}/graphql` },
+      env: { ...process.env, GH_TOKEN: 'test-token', GITHUB_API_URL: url, GITHUB_GRAPHQL_URL: `${url}/graphql`, DISCORD_WEBHOOK_URL: `${url}/api/webhooks/1/x` },
     }, (err, stdout, stderr) => done({ code: err?.code ?? 0, stdout, stderr }));
   });
 }
@@ -223,4 +230,23 @@ test('usage, version and language', async () => {
   assert.match((await run('--help')).stdout, /^Usage/);
   assert.match((await run('--version')).stdout, /^\d+\.\d+\.\d+$/m);
   assert.match((await run('--lang', 'ja')).stdout, /フォークが見つかりません/);
+});
+
+test('--discord says hello once, then posts news, and retries news it could not deliver', async () => {
+  github.pages = [[fork('one')]];
+  await run('--discord');
+  assert.match(posted[0].embeds[0].description, /watching the upstreams of 1 fork\./);
+  await run('--discord');
+  assert.equal(posted.length, 1, 'no news, no message');
+
+  github.pages = [[fork('one', { releases: [release('v1', '2026-01-01T00:00:00Z')] })]];
+  discordStatus = 500;
+  const failed = await run('--discord');
+  assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /Discord refused the message \(HTTP 500\)/);
+  discordStatus = 204;
+  assert.equal((await run('--discord')).code, 0);
+  assert.match(posted.at(-1).embeds[0].description, /v1/);
+  await run('--discord');
+  assert.equal(posted.length, 3, 'delivered news is not repeated');
 });

@@ -26,8 +26,46 @@ node bin/fork-lookout.js
 | `--peek` | 今回の結果を記録しない |
 | `--user <ログイン名>` | 他の人の公開フォークを調べる |
 | `--json` | JSON で出力 |
+| `--discord` | `DISCORD_WEBHOOK_URL` の Discord Webhook にも通知 |
 | `--lang <en\|ja>` | 表示する言語 |
 | `--state <ファイル>` | 記録の保存先（既定は `~/.fork-lookout/state.json`） |
+
+## Discord に通知する
+
+サーバーは不要です。GitHub Actions が毎日自動で実行します。
+
+1. Discord でチャンネルの設定を開き、「連携サービス」→「ウェブフック」で新しいウェブフックを
+   作って URL をコピーします。この URL を知っている人は誰でも投稿できるので、公開しないでください。
+2. 自分の GitHub リポジトリの Settings → Secrets and variables → Actions で、URL を
+   `DISCORD_WEBHOOK_URL` という名前のシークレットとして保存します。
+3. そのリポジトリに `.github/workflows/fork-lookout.yml` を追加します。
+
+```yaml
+name: fork-lookout
+on:
+  schedule:
+    - cron: '23 0 * * *' # every day at 00:23 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lookout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: yama5869/fork-lookout@v0.2.0
+        with:
+          discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          lang: ja
+```
+
+4. Actions タブから一度実行します。見張っているフォークの数がチャンネルに届けば成功です。
+
+通知するのは、新しいリリースと、フォーク元のアーカイブや削除です。コミットが増えただけでは
+通知しません。非公開のフォークは通知しません。
+
+通知済みの記録は Actions のキャッシュに保存します。7 日間実行がないと GitHub が記録を消すため、
+その間の動きは通知されません。また、公開リポジトリで 60 日間活動がないと、GitHub は定期実行を
+止めます。
 
 ## 注意
 
