@@ -33,4 +33,8 @@ jobs:
       - uses: ./
         with:
           discord-webhook-url: http://127.0.0.1:8099/api/webhooks/1/test
+          watch: |
+            cli/cli
+            nodejs/node
       - run: test -s "$RUNNER_TEMP/fork-lookout/state.json"
+      - run: grep -q "cli/cli, nodejs/node" "$RUNNER_TEMP/posted"

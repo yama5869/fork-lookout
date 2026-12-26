@@ -8,8 +8,11 @@ inputs:
     description: Discord webhook URL. Keep it in a repository secret.
     required: true
   user:
-    description: Whose public forks and pull requests to watch. An organization does not work.
+    description: Whose public forks and pull requests to watch. For an organization, only its forks.
     default: ${{ github.repository_owner }}
+  watch:
+    description: Other repositories to watch, as owner/name, one per line.
+    default: ''
   lang:
     description: Language of the messages, en or ja.
     default: en
@@ -36,9 +39,10 @@ runs:
         DISCORD_WEBHOOK_URL: ${{ inputs.discord-webhook-url }}
         GH_TOKEN: ${{ inputs.github-token }}
         FORK_USER: ${{ inputs.user }}
+        FORK_WATCH: ${{ inputs.watch }}
         FORK_LANG: ${{ inputs.lang }}
         STATE: ${{ runner.temp }}/fork-lookout/state.json
-      run: node "$GITHUB_ACTION_PATH/bin/fork-lookout.js" --discord --user "$FORK_USER" --lang "$FORK_LANG" --state "$STATE"
+      run: node "$GITHUB_ACTION_PATH/bin/fork-lookout.js" --discord --user "$FORK_USER" --lang "$FORK_LANG" --watch="$FORK_WATCH" --state "$STATE"
     - uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/fork-lookout

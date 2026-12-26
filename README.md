@@ -4,7 +4,8 @@
 
 Tells you when the upstream of your GitHub forks ships a release, moves ahead,
 or is abandoned, and which other forks are still being worked on. Also tells you
-when someone replies to a pull request you sent to others, or merges it.
+when someone replies to a pull request you sent to others, or merges it, and
+about new releases of any other repository you name.
 
 ```
   yama5869/uYouPlus <- qnblackcat/uYouPlus
@@ -42,15 +43,17 @@ requests with news are marked with `*`, and `--new` shows only those.
 |---|---|
 | `--new` | only what has news since the last run |
 | `--peek` | do not remember this run |
-| `--user <login>` | check someone else's public forks and pull requests |
-| `--json` | print JSON, with `forks` and `pulls` |
+| `--user <login>` | check someone else's public forks and pull requests, or the forks of an organization |
+| `--watch <owner/name>` | also watch this repository, which need not be a fork of yours; repeat it for more |
+| `--json` | print JSON, with `forks`, `pulls` and `repos` |
 | `--discord` | also post to the Discord webhook in `DISCORD_WEBHOOK_URL` |
 | `--lang <en\|ja>` | output language |
 | `--state <file>` | where to remember the last run (default `~/.fork-lookout/state.json`) |
 
 News means a new release, more commits behind than last time, an upstream
 that was archived or disappeared, a reply or review from someone else on one of
-your pull requests, or one that was merged, closed or reopened.
+your pull requests, or one that was merged, closed or reopened. For a repository
+named with `--watch`, it means a new release, or that it was archived or disappeared.
 
 ## Get the news in Discord
 
@@ -74,7 +77,7 @@ jobs:
   lookout:
     runs-on: ubuntu-latest
     steps:
-      - uses: yama5869/fork-lookout@v0.3.0
+      - uses: yama5869/fork-lookout@v0.4.0
         with:
           discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
 ```
@@ -87,6 +90,14 @@ every day. Private repositories are never posted. Replies are linked, not quoted
 
 Replies arrive with the next run, so up to a day late. For replies within
 minutes, use GitHub's own notifications.
+
+To also hear about repositories you have not forked, list them under `with`:
+
+```yaml
+          watch: |
+            cli/cli
+            nodejs/node
+```
 
 Other inputs: `user` (default: the owner of the repository), `lang` (`en` or
 `ja`) and `github-token`.

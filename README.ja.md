@@ -5,6 +5,7 @@
 GitHub でフォークしたリポジトリについて、フォーク元の新しいリリース、更新の遅れ、
 開発終了を知らせます。開発が終わっていたら、今も動いている別のフォークも探します。
 他の人のリポジトリに出した PR への返事やマージも知らせます。
+フォークしていないリポジトリも、名前を指定すれば新しいリリースを知らせます。
 
 GitHub からは読み取るだけです。同期、マージ、削除はしません。
 
@@ -25,8 +26,9 @@ node bin/fork-lookout.js
 |---|---|
 | `--new` | 前回から動きがあったものだけ表示 |
 | `--peek` | 今回の結果を記録しない |
-| `--user <ログイン名>` | 他の人の公開フォークと PR を調べる |
-| `--json` | JSON で出力（`forks` と `pulls`） |
+| `--user <ログイン名>` | 他の人の公開フォークと PR、または組織（Organization）のフォークを調べる |
+| `--watch <所有者/名前>` | フォークしていないリポジトリも見張る（複数なら繰り返し指定） |
+| `--json` | JSON で出力（`forks`、`pulls`、`repos`） |
 | `--discord` | `DISCORD_WEBHOOK_URL` の Discord Webhook にも通知 |
 | `--lang <en\|ja>` | 表示する言語 |
 | `--state <ファイル>` | 記録の保存先（既定は `~/.fork-lookout/state.json`） |
@@ -53,7 +55,7 @@ jobs:
   lookout:
     runs-on: ubuntu-latest
     steps:
-      - uses: yama5869/fork-lookout@v0.3.0
+      - uses: yama5869/fork-lookout@v0.4.0
         with:
           discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
           lang: ja
@@ -64,6 +66,15 @@ jobs:
 通知するのは、フォーク元の新しいリリース、アーカイブ、削除と、自分の PR への返事、レビュー、
 マージ、クローズ、再開です。コミットが増えただけでは通知しません。非公開のリポジトリも通知しません。
 返事の本文は載せず、リンクだけを送ります。
+
+フォークしていないリポジトリも見張るには、`with` の下に並べます。新しいリリース、アーカイブ、
+削除を通知します。
+
+```yaml
+          watch: |
+            cli/cli
+            nodejs/node
+```
 
 返事は次の実行時に届くので、最大で 1 日ほど遅れます。すぐ知りたい場合は GitHub の通知を
 使ってください。

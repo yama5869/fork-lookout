@@ -9,7 +9,7 @@ jobs:
   lookout:
     runs-on: ubuntu-latest
     steps:
-      - uses: yama5869/fork-lookout@v0.3.0
+      - uses: yama5869/fork-lookout@v0.4.0
         with:
           discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
           lang: ja

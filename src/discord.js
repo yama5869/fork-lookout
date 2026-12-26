@@ -33,17 +33,36 @@ export function checkWebhookUrl(value) {
  */
 const worthPosting = (r) => !r.private && r.news.some((n) => n !== 'behind');
 
-function embed(r, t) {
-  if (!r.upstream) {
-    return { title: cut(r.fork, MAX_TITLE), url: `https://github.com/${r.fork}`, description: t.unavailable, color: 0xd29922 };
-  }
+function newsLines(r, t, archived) {
   const lines = r.newReleases.map((x) => `**${t.newRelease}**: [${plain(x.tag)}](${x.url})${x.prerelease ? t.pre : ''}`);
   if (r.news.includes('archived')) {
-    lines.push(`**${t.archived}**`);
+    lines.push(`**${archived}**`);
     if (r.successorsError) lines.push(plain(t.successorsError(r)));
     else if (!r.successors.length) lines.push(t.noSuccessors);
     else lines.push(t.successors, ...r.successors.map((s) => `- [${plain(t.successor(s))}](${s.url})`));
   }
+  return lines;
+}
+
+function repoEmbed(r, t) {
+  const lines = r.available ? newsLines(r, t, t.repoArchived) : [t.noRepo];
+  while (lines.join('\n').length > MAX_DESCRIPTION) lines.pop();
+  return {
+    title: cut(r.repo, MAX_TITLE),
+    url: `https://github.com/${r.repo}`,
+    description: lines.join('\n'),
+    color: r.available && !r.archived ? 0x2da44e : 0xd29922,
+  };
+}
+
+const MAX_NAMES = 10;
+const nameList = (names) => names.slice(0, MAX_NAMES).map(plain).join(', ') + (names.length > MAX_NAMES ? ` (+${names.length - MAX_NAMES})` : '');
+
+function embed(r, t) {
+  if (!r.upstream) {
+    return { title: cut(r.fork, MAX_TITLE), url: `https://github.com/${r.fork}`, description: t.unavailable, color: 0xd29922 };
+  }
+  const lines = newsLines(r, t, t.archived);
   lines.push(`${plain(r.fork)}: ${plain(statusText(r, t))}`);
   // Drop whole lines, so that a link is never cut in half.
   while (lines.join('\n').length > MAX_DESCRIPTION) lines.splice(-2, 1);
@@ -66,18 +85,21 @@ function pullEmbed(r, t) {
 }
 
 /** `firstRun` and `firstPulls`: nothing was watched before, so say hello instead. */
-export function discordMessages(forks, { lang = 'en', firstRun = false, pulls = [], firstPulls = false } = {}) {
+export function discordMessages(forks, { lang = 'en', firstRun = false, repos = [], pulls = [], firstPulls = false } = {}) {
   const t = TEXT[lang];
   const visible = pulls.filter((r) => !r.private);
   const open = visible.filter((r) => r.state === 'open').length;
+  const added = repos.filter((r) => r.added && !r.private).map((r) => r.repo);
   // Otherwise a working setup stays silent, and looks broken, until there is news.
   const hello = [
     ...(firstRun ? [t.watching(forks.filter((r) => !r.private).length)] : []),
+    ...(added.length ? [t.watchingRepos(nameList(added))] : []),
     ...(firstPulls && open ? [t.watchingPulls(open)] : []),
   ];
   const embeds = [
     ...(hello.length ? [{ title: 'fork-lookout', description: hello.join('\n'), color: 0x2da44e }] : []),
     ...(firstRun ? [] : forks.filter(worthPosting).map((r) => embed(r, t))),
+    ...repos.filter(worthPosting).map((r) => repoEmbed(r, t)),
     ...visible.filter((r) => r.news.length).map((r) => pullEmbed(r, t)),
   ];
   const messages = [];
