@@ -1,6 +1,6 @@
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const TEXT = {
+export const TEXT = {
   en: {
     none: 'No forks found.',
     quiet: 'Nothing new.',
@@ -20,6 +20,7 @@ const TEXT = {
     newRelease: 'new release',
     latest: 'latest release',
     pre: ' (pre-release)',
+    watching: (n) => `Now watching the upstreams of ${plural(n, 'fork')}. You will hear about new releases, and about upstreams that are archived or disappear.`,
   },
   ja: {
     none: 'フォークが見つかりませんでした。',
@@ -40,10 +41,16 @@ const TEXT = {
     newRelease: '新しいリリース',
     latest: '最新リリース',
     pre: '（プレリリース）',
+    watching: (n) => `${n} 件のフォークの見張りを始めました。フォーク元の新しいリリース、アーカイブ、削除をお知らせします。`,
   },
 };
 
 export const languages = Object.keys(TEXT);
+
+export function statusText(r, t) {
+  const status = t[r.status];
+  return typeof status === 'function' ? status(r) : status;
+}
 
 export function formatText(results, { lang = 'en', onlyNew = false } = {}) {
   const t = TEXT[lang];
@@ -57,8 +64,7 @@ function formatFork(r, t) {
   const mark = r.news.length ? '* ' : '  ';
   if (!r.upstream) return `${mark}${r.fork}\n    ${t.unavailable}`;
   const lines = [`${mark}${r.fork} <- ${r.upstream}`];
-  const status = t[r.status];
-  lines.push(`    ${typeof status === 'function' ? status(r) : status}`);
+  lines.push(`    ${statusText(r, t)}`);
   const release = (label, x) => `    ${label}: ${x.tag}${x.prerelease ? t.pre : ''} ${x.publishedAt.slice(0, 10)} ${x.url}`;
   if (r.newReleases.length) lines.push(...r.newReleases.map((x) => release(t.newRelease, x)));
   else if (r.latestRelease) lines.push(release(t.latest, r.latestRelease));

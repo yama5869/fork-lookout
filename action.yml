@@ -1,0 +1,45 @@
+name: fork-lookout
+description: Posts to Discord when the upstream of one of your forks ships a release, is archived, or disappears.
+branding:
+  icon: eye
+  color: green
+inputs:
+  discord-webhook-url:
+    description: Discord webhook URL. Keep it in a repository secret.
+    required: true
+  user:
+    description: Whose public forks to watch. An organization does not work.
+    default: ${{ github.repository_owner }}
+  lang:
+    description: Language of the messages, en or ja.
+    default: en
+  github-token:
+    description: Token used to read from GitHub. The default one is enough.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        package-manager-cache: false
+    # The cache remembers what was already reported. A cache cannot be changed,
+    # so each run saves a new one and restores the latest. Each job has its own,
+    # so that two jobs posting to different channels do not hide news from each other.
+    - uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/fork-lookout
+        key: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-
+    - shell: bash
+      env:
+        DISCORD_WEBHOOK_URL: ${{ inputs.discord-webhook-url }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        FORK_USER: ${{ inputs.user }}
+        FORK_LANG: ${{ inputs.lang }}
+        STATE: ${{ runner.temp }}/fork-lookout/state.json
+      run: node "$GITHUB_ACTION_PATH/bin/fork-lookout.js" --discord --user "$FORK_USER" --lang "$FORK_LANG" --state "$STATE"
+    - uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/fork-lookout
+        key: fork-lookout-${{ github.workflow_ref }}-${{ github.job }}-${{ inputs.user }}-${{ github.run_id }}-${{ github.run_attempt }}

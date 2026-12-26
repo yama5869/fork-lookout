@@ -4,7 +4,7 @@ const FORKS = `
 fragment forks on RepositoryConnection {
   pageInfo { hasNextPage endCursor }
   nodes {
-    nameWithOwner
+    nameWithOwner isPrivate
     defaultBranchRef { name target { oid } }
     parent {
       nameWithOwner url isArchived archivedAt
@@ -71,10 +71,10 @@ async function findSuccessors(client, fork) {
 
 export async function checkFork(client, fork, seen) {
   if (!fork.parent) {
-    return { fork: fork.nameWithOwner, upstream: null, news: seen?.upstream ? ['unavailable'] : [] };
+    return { fork: fork.nameWithOwner, private: fork.isPrivate, upstream: null, news: seen?.upstream ? ['unavailable'] : [] };
   }
   const p = fork.parent;
-  const result = { fork: fork.nameWithOwner, upstream: p.nameWithOwner, archived: p.isArchived };
+  const result = { fork: fork.nameWithOwner, private: fork.isPrivate, upstream: p.nameWithOwner, archived: p.isArchived };
 
   const successors = p.isArchived
     ? findSuccessors(client, fork).catch((err) => {
