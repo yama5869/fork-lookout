@@ -12,9 +12,11 @@ const HELP = `Usage: fork-lookout [options]
 
 Shows, for each of your GitHub forks, how far it is behind its upstream, new
 upstream releases since the last run, and active alternatives when the upstream
-is archived. Also shows replies to your open pull requests in repositories of
-others, and whether they were merged, and new releases of any other repository
-you name. It only reads from GitHub.
+is archived. For your pull requests and issues in repositories of others, shows
+replies, whether they were merged or closed, and first of all which ones need
+your attention: failed checks, conflicts, or changes a maintainer asked for.
+Also shows new releases of any other repository you name. It only reads from
+GitHub.
 
 Options:
   --user <login>   check the forks of someone else, or of an organization
@@ -49,11 +51,14 @@ const systemLang = () => (Intl.DateTimeFormat().resolvedOptions().locale.startsW
 /** Null when GitHub does not answer: the forks are still worth reporting. */
 async function findPulls(client, login, before) {
   try {
-    const { pulls, warnings } = await listPulls(client, login);
+    const { pulls, issues, maintainers, warnings } = await listPulls(client, login);
     for (const w of warnings) console.error(`fork-lookout: warning: ${w}`);
-    return pulls.map((p) => checkPull(p, before));
+    return {
+      pulls: pulls.map((p) => checkPull(p, before, maintainers)),
+      issues: issues.map((i) => ({ ...checkPull(i, before, maintainers), issue: true })),
+    };
   } catch (err) {
-    console.error(`fork-lookout: warning: could not check pull requests: ${err.message}`);
+    console.error(`fork-lookout: warning: could not check pull requests and issues: ${err.message}`);
     return null;
   }
 }
@@ -110,28 +115,31 @@ export async function main(argv) {
     const who = opts.user?.toLowerCase() ?? '@me';
     const checkedAt = new Date().toISOString();
     // Organizations do not open pull requests.
-    const pulls = organization ? [] : await findPulls(client, opts.user, seen.pulls[who]);
+    const mine = organization ? { pulls: [], issues: [] } : await findPulls(client, opts.user, seen.pulls[who]);
+    const { pulls, issues } = mine ?? { pulls: [], issues: [] };
     const repos = await findRepos(client, watch, seen.repos);
     const wanted = (r) => !opts.new || r.news.length > 0;
     if (opts.json) {
-      const list = { forks: results, pulls: pulls ?? [], repos: repos ?? [] };
+      const list = { forks: results, pulls, issues, repos: repos ?? [] };
       console.log(JSON.stringify(Object.fromEntries(Object.entries(list).map(([k, v]) => [k, v.filter(wanted)])), null, 2));
     } else {
-      const pullText = formatPulls(pulls ?? [], { lang, onlyNew: opts.new });
+      const show = (list, title) => formatPulls(list, title, { lang, onlyNew: opts.new });
+      const needsText = show(pulls.filter((r) => r.needs.length), 'needsYou');
+      const pullText = [show(pulls.filter((r) => !r.needs.length), 'pulls'), show(issues, 'issues')].filter(Boolean).join('\n\n');
       const repoText = formatRepos(repos ?? [], { lang, onlyNew: opts.new });
       // "Nothing new" would be wrong right above news about something else.
-      const quiet = (pullText || repoText) && !results.some(wanted);
-      console.log([quiet ? '' : formatText(results, { lang, onlyNew: opts.new }), repoText, pullText].filter(Boolean).join('\n\n'));
+      const quiet = (needsText || pullText || repoText) && !results.some(wanted);
+      console.log([needsText, quiet ? '' : formatText(results, { lang, onlyNew: opts.new }), repoText, pullText].filter(Boolean).join('\n\n'));
     }
     // Before saving: if Discord is down, the next run reports the same news again.
     if (webhook) {
       const firstRun = Object.keys(seen.forks).length === 0 && results.length > 0;
-      await sendToDiscord(webhook, discordMessages(results, { lang, firstRun, repos: repos ?? [], pulls: pulls ?? [], firstPulls: !seen.pulls[who] }));
+      await sendToDiscord(webhook, discordMessages(results, { lang, firstRun, repos: repos ?? [], pulls, issues, firstPulls: !seen.pulls[who] }));
     }
     if (!opts.peek) {
       await saveState(statePath, {
         forks: nextState(seen.forks, results),
-        pulls: pulls ? { ...seen.pulls, [who]: nextPulls(pulls, checkedAt) } : seen.pulls,
+        pulls: mine ? { ...seen.pulls, [who]: nextPulls([...pulls, ...issues], checkedAt) } : seen.pulls,
         repos: nextRepos(seen.repos, repos ?? []),
       });
     }

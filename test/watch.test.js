@@ -43,7 +43,7 @@ before(async () => {
     if (req.url !== '/graphql') return send(200, [{ full_name: 'x/heir', stargazers_count: 7, pushed_at: '2026-05-01T00:00:00Z', html_url: 'https://github.com/x/heir' }]);
     const { variables } = JSON.parse(body);
     if ('owner0' in variables) return send(200, answer(variables));
-    if (variables.q) return send(200, { data: { search: { nodes: [] } } });
+    if (variables.pulls) return send(200, { data: { pulls: { nodes: [] }, issues: { nodes: [] } } });
     send(200, { data: { owner: { repositories: { nodes: [], pageInfo: { hasNextPage: false } } } } });
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));

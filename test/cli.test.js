@@ -43,7 +43,10 @@ before(async () => {
     if (github.fail) return send(...github.fail);
     if (req.url === '/graphql') {
       const { variables } = JSON.parse(body);
-      if (variables.q) return send(200, github.pulls ? { data: { search: { nodes: github.pulls } } } : { errors: [{ message: 'search is down' }] });
+      if (variables.pulls) {
+        if (!github.pulls) return send(200, { errors: [{ message: 'search is down' }] });
+        return send(200, { errors: github.pullErrors, data: { pulls: { nodes: github.pulls }, issues: { nodes: github.issues ?? [] } } });
+      }
       if (variables.login === 'nobody') return send(200, { data: { owner: null } });
       const i = Number(variables.after ?? 0);
       return send(200, {
@@ -264,9 +267,15 @@ test('--discord says hello once, then posts news, and retries news it could not 
 
 const reply = (login, at, extra = {}) => ({ url: `https://example.test/${login}/${at}`, createdAt: at, author: { login }, ...extra });
 const review = (login, at, state) => ({ ...reply(login, at), submittedAt: at, state });
-const pull = (number, { state = 'OPEN', closedAt = null, comments = [], reviews = [], isPrivate = false } = {}) => ({
+const pull = (number, { state = 'OPEN', closedAt = null, comments = [], reviews = [], isPrivate = false, checks = [], ...extra } = {}) => ({
   number, title: `Change ${number}`, url: `https://example.test/pull/${number}`, state, closedAt, author: { login: 'me' },
   repository: { nameWithOwner: 'up/one', isPrivate }, comments: { nodes: comments }, reviews: { nodes: reviews },
+  mergeable: 'MERGEABLE', headRefOid: 'head', mergedBy: null,
+  commits: { nodes: [{ commit: { statusCheckRollup: checks && { state: 'FAILURE', contexts: { nodes: checks } } } }] }, ...extra,
+});
+const issue = (number, { state = 'OPEN', closedAt = null, comments = [] } = {}) => ({
+  number, title: `Problem ${number}`, url: `https://example.test/issues/${number}`, state, closedAt, author: { login: 'me' },
+  repository: { nameWithOwner: 'up/one', isPrivate: false }, comments: { nodes: comments },
 });
 const soon = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
 
@@ -322,7 +331,7 @@ test('when pull requests cannot be read, forks still work and no reply is lost',
   const r = await run();
   assert.equal(r.code, 0);
   assert.match(r.stdout, /me\/one/);
-  assert.match(r.stderr, /could not check pull requests: search is down/);
+  assert.match(r.stderr, /could not check pull requests and issues: search is down/);
   github.pulls = [pull(1, { comments: [reply('boss', '2026-01-01T00:00:00Z')] })];
   assert.match((await run()).stdout, /new comment by boss/);
 });
@@ -336,5 +345,90 @@ test('a state file from before pull requests were watched still works', async ()
   github.pulls = [pull(1, { comments: [reply('boss', '2026-01-01T00:00:00Z')] })];
   const r = await run('--discord');
   assert.doesNotMatch(r.stdout, /new comment/);
-  assert.deepEqual(posted[0].embeds.map((e) => e.description), ['Now watching 1 open pull request of yours. You will hear about replies, and when one is merged or closed.']);
+  assert.deepEqual(posted[0].embeds.map((e) => e.description), ['Now watching 1 open pull request of yours. You will hear about replies, when one is merged or closed, and when one needs your attention.']);
+});
+
+test('bots are not replies, and maintainers are pointed out', async () => {
+  github.pulls = [pull(1), pull(2)];
+  await run();
+  const bot = reply('codecov', '2026-01-01T00:00:00Z', { author: { __typename: 'Bot', login: 'codecov' } });
+  github.pulls = [pull(1, { comments: [bot] }), pull(2)];
+  assert.equal((await run('--new', '--discord')).stdout.trim(), 'No forks found.');
+  assert.equal(posted.length, 0);
+
+  github.pulls = [
+    // GitHub shows boss as a contributor. Only the review tells that boss can push.
+    pull(1, { comments: [bot, reply('passerby', '2026-01-02T00:00:00Z', { authorAssociation: 'NONE' })], reviews: [{ ...review('boss', '2026-01-03T00:00:00Z', 'APPROVED'), authorCanPushToRepository: true }] }),
+    pull(2, { comments: [reply('Boss', '2026-01-03T00:00:00Z', { authorAssociation: 'CONTRIBUTOR' }), reply('owner', '2026-01-04T00:00:00Z', { authorAssociation: 'OWNER' })] }),
+  ];
+  const r = await run('--discord');
+  assert.match(r.stdout, /new comment by passerby:/);
+  assert.match(r.stdout, /approved by boss \(maintainer\):/);
+  assert.match(r.stdout, /new comment by Boss \(maintainer\):/, 'known from the other pull request');
+  assert.match(r.stdout, /new comment by owner \(maintainer\):/);
+  assert.doesNotMatch(r.stdout + JSON.stringify(posted), /codecov/);
+});
+
+test('replies to issues, and closing them, are news', async () => {
+  github.issues = [issue(7), issue(8, { state: 'CLOSED', closedAt: '2026-01-01T00:00:00Z' })];
+  const first = await run('--discord');
+  assert.match(first.stdout, /Issues you opened in repositories of others:\n\n {2}up\/one#7 Problem 7\n {4}open/);
+  assert.doesNotMatch(first.stdout, /#8/);
+  assert.match(posted[0].embeds[0].description, /^Now watching 1 open issue of yours\./);
+
+  github.issues = [issue(7, { state: 'CLOSED', closedAt: soon(1), comments: [reply('boss', '2026-01-02T00:00:00Z')] })];
+  const second = await run('--new', '--discord');
+  assert.match(second.stdout, /\* up\/one#7 Problem 7\n {4}closed https/);
+  assert.match(posted[1].embeds[0].description, /^\*\*closed\*\*\n\[new comment by boss\]/);
+  assert.deepEqual(JSON.parse((await run('--json')).stdout).issues.map((i) => [i.pull, i.news]), [['up/one#7', []]]);
+});
+
+test('what needs your attention comes first, and is posted once', async () => {
+  github.pages = [[fork('one')]];
+  github.pulls = [pull(1), pull(2), pull(3)];
+  await run();
+  const check = (name, conclusion) => ({ name, conclusion });
+  const asked = { ...review('boss', '2026-01-02T00:00:00Z', 'CHANGES_REQUESTED'), authorCanPushToRepository: true, commit: { oid: 'head' } };
+  github.pages = [[fork('one', { releases: [release('v1', '2026-01-01T00:00:00Z')] })]];
+  github.pulls = [
+    pull(1, { checks: [check('stopped', 'CANCELLED'), check('waiting', null), check('fine', 'SUCCESS')] }),
+    pull(2, { comments: [reply('boss', '2026-01-02T00:00:00Z')], checks: [check('a', 'FAILURE'), check('b', 'TIMED_OUT'), { context: 'c', state: 'ERROR' }, check('d', 'FAILURE')] }),
+    pull(3, { mergeable: 'CONFLICTING', reviews: [asked] }),
+  ];
+  const r = await run('--discord');
+  assert.match(r.stdout, /^Needs your attention:\n\n\* up\/one#2[\s\S]*checks failed: a, b, c \(\+1\)[\s\S]*\* up\/one#3[\s\S]*a maintainer asked for changes\n {4}conflicts with[\s\S]*me\/one <-[\s\S]*Your pull requests to others:\n\n {2}up\/one#1/);
+  assert.deepEqual(posted[0].embeds.map((e) => e.title), ['up/one#2 Change 2', 'up/one#3 Change 3', 'up/one']);
+  assert.match(posted[0].embeds[0].description, /^\*\*Needs your attention:\*\*\n- checks failed: a, b, c/);
+
+  // GitHub is still working out whether it conflicts: that is not the end of the conflict.
+  github.pulls[2] = pull(3, { mergeable: 'UNKNOWN', reviews: [asked] });
+  assert.match((await run('--discord')).stdout, /^Needs your attention:/);
+  github.pulls[2] = pull(3, { mergeable: 'CONFLICTING', reviews: [asked] });
+  await run('--discord');
+  assert.equal(posted.length, 1, 'not repeated');
+
+  // Pushed a fix, then broke it again.
+  github.pulls = [pull(3, { headRefOid: 'newer', reviews: [asked] })];
+  assert.doesNotMatch((await run('--discord')).stdout, /Needs/);
+  github.pulls = [pull(3, { headRefOid: 'newer', reviews: [asked], checks: [check('a', 'FAILURE')] })];
+  await run('--discord');
+  assert.equal(posted.length, 2);
+  github.pulls = [pull(3, { state: 'MERGED', closedAt: soon(1), checks: [check('a', 'FAILURE')] })];
+  assert.doesNotMatch((await run()).stdout, /Needs|failed/, 'merged ones need nothing');
+});
+
+test('a request for changes by someone who cannot merge asks nothing of you', async () => {
+  github.pulls = [pull(1, { reviews: [{ ...review('passerby', '2026-01-02T00:00:00Z', 'CHANGES_REQUESTED'), commit: { oid: 'head' } }] })];
+  assert.doesNotMatch((await run()).stdout, /Needs/);
+});
+
+test('a token that may not read checks is no reason for a warning', async () => {
+  github.pulls = [pull(1, { checks: null })];
+  github.pullErrors = [
+    { path: ['pulls', 'nodes', 0, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup'], message: 'Resource not accessible' },
+    { path: ['pulls', 'nodes', 1], message: 'SAML blocked' },
+  ];
+  const r = await run();
+  assert.match(r.stdout, /up\/one#1/);
+  assert.equal(r.stderr.trim(), 'fork-lookout: warning: SAML blocked');
 });

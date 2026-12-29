@@ -4,10 +4,17 @@
 
 Tells you when the upstream of your GitHub forks ships a release, moves ahead,
 or is abandoned, and which other forks are still being worked on. Also tells you
-when someone replies to a pull request you sent to others, or merges it, and
-about new releases of any other repository you name.
+when a pull request you sent to others gets a reply, is merged, or needs your
+attention, when someone replies to an issue you opened, and about new releases
+of any other repository you name.
 
 ```
+Needs your attention:
+
+* someone/library#34 Read the settings as UTF-8
+    open https://github.com/someone/library/pull/34
+    checks failed: test (windows-latest)
+
   yama5869/uYouPlus <- qnblackcat/uYouPlus
     up to date
     latest release: v19.08.2-3.0.3 2024-02-27 https://github.com/qnblackcat/uYouPlus/releases/tag/v19.08.2-3.0.3
@@ -20,6 +27,7 @@ Your pull requests to others:
 
 * someone/project#12 Fix a typo
     merged https://github.com/someone/project/pull/12
+    approved by octocat (maintainer): https://github.com/someone/project/pull/12#pullrequestreview-1
 ```
 
 It only reads from GitHub: it never syncs, merges or deletes anything.
@@ -36,24 +44,29 @@ cd fork-lookout
 node bin/fork-lookout.js
 ```
 
-The first run remembers where things stand. After that, forks and pull
-requests with news are marked with `*`, and `--new` shows only those.
+The first run remembers where things stand. After that, forks, pull
+requests and issues with news are marked with `*`, and `--new` shows only those.
 
 | Option | |
 |---|---|
 | `--new` | only what has news since the last run |
 | `--peek` | do not remember this run |
-| `--user <login>` | check someone else's public forks and pull requests, or the forks of an organization |
+| `--user <login>` | check someone else's public forks, pull requests and issues, or the forks of an organization |
 | `--watch <owner/name>` | also watch this repository, which need not be a fork of yours; repeat it for more |
-| `--json` | print JSON, with `forks`, `pulls` and `repos` |
+| `--json` | print JSON, with `forks`, `pulls`, `issues` and `repos` |
 | `--discord` | also post to the Discord webhook in `DISCORD_WEBHOOK_URL` |
 | `--lang <en\|ja>` | output language |
 | `--state <file>` | where to remember the last run (default `~/.fork-lookout/state.json`) |
 
 News means a new release, more commits behind than last time, an upstream
 that was archived or disappeared, a reply or review from someone else on one of
-your pull requests, or one that was merged, closed or reopened. For a repository
+your pull requests or issues, or one that was merged, closed or reopened. For a repository
 named with `--watch`, it means a new release, or that it was archived or disappeared.
+Comments by bots are not news.
+
+An open pull request needs your attention when a check failed, when it conflicts
+with the branch it should be merged into, or when a maintainer asked for changes and
+you have not pushed since. Checks that were cancelled or wait for approval do not count.
 
 ## Get the news in Discord
 
@@ -77,13 +90,13 @@ jobs:
   lookout:
     runs-on: ubuntu-latest
     steps:
-      - uses: yama5869/fork-lookout@v0.4.0
+      - uses: yama5869/fork-lookout@v0.5.0
         with:
           discord-webhook-url: ${{ secrets.DISCORD_WEBHOOK_URL }}
 ```
 
 4. Start it once from the Actions tab. The channel gets a message saying how many
-   forks and open pull requests are being watched.
+   forks, open pull requests and open issues are being watched.
 
 It posts all the news except new commits alone, because a busy upstream has some
 every day. Private repositories are never posted. Replies are linked, not quoted.
@@ -114,7 +127,11 @@ have had no activity for 60 days.
   one star and were pushed to after the upstream was archived. Look at the code
   before you trust one.
 - Of your pull requests, the 50 most recently updated ones in repositories you do
-  not own are looked at, with the last 20 comments and 20 reviews of each.
+  not own are looked at, with the last 20 comments, 20 reviews and 100 checks of
+  each. The same goes for your issues and their last 20 comments.
+- "(maintainer)" means that GitHub shows the person as an owner, member or
+  collaborator, or that they reviewed with the right to push or merged a pull request
+  of yours there. GitHub hides many memberships, so a maintainer can appear without it.
 - At most the 10 most recently created releases of each upstream are looked at.
 
 ## Similar tools
