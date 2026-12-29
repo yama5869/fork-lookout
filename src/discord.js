@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { TEXT, latestReplies, pullStatus, statusText } from './format.js';
+import { TEXT, latestReplies, needsText, pullStatus, replyText, statusText } from './format.js';
 
 // Discord refuses messages above these sizes.
 const MAX_EMBEDS = 10;
@@ -74,33 +74,43 @@ function embed(r, t) {
   };
 }
 
+const MAX_NEED = 300;
 const PULL_COLORS = { merged: 0x8250df, closed: 0xcf222e, open: 0x0969da };
 
 function pullEmbed(r, t) {
   const { shown, hidden } = latestReplies(r);
-  const lines = shown.map((a) => `[${plain(t[a.kind](a.author))}](${a.url})`);
+  const lines = shown.map((a) => `[${plain(replyText(a, t))}](${a.url})`);
   if (hidden) lines.push(t.earlier(hidden));
-  if (r.news.some((n) => n !== 'reply')) lines.unshift(`**${pullStatus(r, t)}**`);
-  return { title: cut(`${r.pull} ${r.title}`, MAX_TITLE), url: r.url, description: lines.join('\n'), color: PULL_COLORS[r.state] };
+  if (r.news.some((n) => ['reopened', 'merged', 'closed'].includes(n))) lines.unshift(`**${pullStatus(r, t)}**`);
+  if (r.needs.length) lines.unshift(`**${t.needsYou}**`, ...needsText(r, t).map((s) => `- ${plain(cut(s, MAX_NEED))}`));
+  return {
+    title: cut(`${r.pull} ${r.title}`, MAX_TITLE),
+    url: r.url,
+    description: lines.join('\n'),
+    color: r.needs.length ? 0xd29922 : PULL_COLORS[r.state],
+  };
 }
 
 /** `firstRun` and `firstPulls`: nothing was watched before, so say hello instead. */
-export function discordMessages(forks, { lang = 'en', firstRun = false, repos = [], pulls = [], firstPulls = false } = {}) {
+export function discordMessages(forks, { lang = 'en', firstRun = false, repos = [], pulls = [], issues = [], firstPulls = false } = {}) {
   const t = TEXT[lang];
-  const visible = pulls.filter((r) => !r.private);
-  const open = visible.filter((r) => r.state === 'open').length;
+  const visible = [...pulls, ...issues].filter((r) => !r.private);
+  const open = (list) => list.filter((r) => !r.private && r.state === 'open').length;
+  const pullNews = visible.filter((r) => r.news.length);
   const added = repos.filter((r) => r.added && !r.private).map((r) => r.repo);
   // Otherwise a working setup stays silent, and looks broken, until there is news.
   const hello = [
     ...(firstRun ? [t.watching(forks.filter((r) => !r.private).length)] : []),
     ...(added.length ? [t.watchingRepos(nameList(added))] : []),
-    ...(firstPulls && open ? [t.watchingPulls(open)] : []),
+    ...(firstPulls && open(pulls) ? [t.watchingPulls(open(pulls))] : []),
+    ...(firstPulls && open(issues) ? [t.watchingIssues(open(issues))] : []),
   ];
   const embeds = [
     ...(hello.length ? [{ title: 'fork-lookout', description: hello.join('\n'), color: 0x2da44e }] : []),
+    ...pullNews.filter((r) => r.needs.length).map((r) => pullEmbed(r, t)),
     ...(firstRun ? [] : forks.filter(worthPosting).map((r) => embed(r, t))),
     ...repos.filter(worthPosting).map((r) => repoEmbed(r, t)),
-    ...visible.filter((r) => r.news.length).map((r) => pullEmbed(r, t)),
+    ...pullNews.filter((r) => !r.needs.length).map((r) => pullEmbed(r, t)),
   ];
   const messages = [];
   let size = Infinity;

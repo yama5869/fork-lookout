@@ -1,5 +1,5 @@
 name: fork-lookout
-description: Posts to Discord when the upstream of a fork of yours ships a release or is archived, and when your pull requests get replies.
+description: Posts to Discord when the upstream of a fork of yours ships a release or is archived, and when your pull requests and issues get replies or need your attention.
 branding:
   icon: eye
   color: green
@@ -8,7 +8,7 @@ inputs:
     description: Discord webhook URL. Keep it in a repository secret.
     required: true
   user:
-    description: Whose public forks and pull requests to watch. For an organization, only its forks.
+    description: Whose public forks, pull requests and issues to watch. For an organization, only its forks.
     default: ${{ github.repository_owner }}
   watch:
     description: Other repositories to watch, as owner/name, one per line.
